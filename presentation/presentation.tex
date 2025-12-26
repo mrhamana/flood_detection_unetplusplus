@@ -1,0 +1,640 @@
+\documentclass[10pt]{beamer}
+
+\usetheme{metropolis}
+\usepackage{appendixnumberbeamer}
+\usepackage{booktabs}
+\usepackage[scale=2]{ccicons}
+\usepackage{pgfplots}
+\usepgfplotslibrary{dateplot}
+\usepackage{xspace}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows, positioning, fit, calc}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{xcolor}
+
+% Configure listings
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  numbers=none,
+  showstringspaces=false,
+  captionpos=b
+}
+
+\title{Flood Detection Pipeline}
+\subtitle{End-to-End Segmentation with UNet++ and YOLOv8}
+\date{\today}
+\author{Flood Detection Project}
+\institute{Computer Vision \& Deep Learning}
+
+\begin{document}
+
+\maketitle
+
+\begin{frame}{Table of Contents}
+  \setbeamertemplate{section in toc}[sections numbered]
+  \tableofcontents[hideallsubsections]
+\end{frame}
+
+%=============================================================================
+\section{Introduction}
+%=============================================================================
+
+\begin{frame}{Project Overview}
+  \begin{block}{Objective}
+    Develop an end-to-end pipeline for automated flood detection and segmentation from aerial/satellite imagery
+  \end{block}
+  
+  \vspace{0.5cm}
+  
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Key Features:}
+      \begin{itemize}
+        \item Multi-class segmentation
+        \item Two model architectures
+        \item Automated data processing
+        \item Scalable pipeline
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Applications:}
+      \begin{itemize}
+        \item Disaster response
+        \item Urban planning
+        \item Risk assessment
+        \item Infrastructure monitoring
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Dataset Classes}
+  \begin{table}
+    \centering
+    \small
+    \begin{tabular}{cl}
+      \toprule
+      \textbf{Class ID} & \textbf{Class Name} \\
+      \midrule
+      0 & Background \\
+      1 & Water (Flood) \\
+      2 & Building Non-Flooded \\
+      3 & Building Flooded \\
+      4 & Road Non-Flooded \\
+      5 & Road Flooded \\
+      6 & Tree \\
+      7 & Grass \\
+      8 & Vehicle \\
+      9 & Pool \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  
+  \vspace{0.3cm}
+  \alert{10 classes} covering flood-related infrastructure and environmental features
+\end{frame}
+
+%=============================================================================
+\section{Data Structure \& Pipeline}
+%=============================================================================
+
+\begin{frame}[fragile]{Data Format: Supervisely JSON}
+  \begin{block}{Input Format}
+    JSON files with bitmap-encoded segmentation masks
+  \end{block}
+  
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \scriptsize
+      \begin{verbatim}
+{
+  "size": {
+    "height": 3000,
+    "width": 4000
+  },
+  "objects": [{
+    "classTitle": "water",
+    "geometryType": "bitmap",
+    "bitmap": {
+      "data": "eJw...",
+      "origin": [x, y]
+    }
+  }]
+}
+      \end{verbatim}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \textbf{Key Features:}
+      \begin{itemize}
+        \item Base64-encoded PNG
+        \item Compressed bitmap
+        \item Position metadata
+        \item Multi-object support
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Pipeline Architecture}
+  \begin{center}
+    \begin{tikzpicture}[
+      node distance=1.2cm,
+      box/.style={rectangle, draw, fill=blue!20, text width=3cm, text centered, rounded corners, minimum height=1cm},
+      arrow/.style={->, >=stealth, thick}
+    ]
+    
+    \node[box] (json) {Raw JSON \\ Annotations};
+    \node[box, below of=json] (convert) {Convert to \\ PNG Masks};
+    \node[box, below of=convert] (organize) {Organize Dataset \\ (Train/Val/Test)};
+    \node[box, below of=organize] (config) {Create \\ Configuration};
+    \node[box, below of=config, fill=green!20] (train) {Model Training};
+    \node[box, below of=train, fill=orange!20] (inference) {Inference \& \\ Evaluation};
+    
+    \draw[arrow] (json) -- (convert);
+    \draw[arrow] (convert) -- (organize);
+    \draw[arrow] (organize) -- (config);
+    \draw[arrow] (config) -- (train);
+    \draw[arrow] (train) -- (inference);
+    
+    \node[right=2.5cm of convert, text width=3cm] (s1) {\scriptsize Decode bitmap, map classes};
+    \node[right=2.5cm of organize, text width=3cm] (s2) {\scriptsize 70/20/10 split};
+    \node[right=2.5cm of config, text width=3cm] (s3) {\scriptsize data.yaml};
+    
+    \end{tikzpicture}
+  \end{center}
+\end{frame}
+
+\begin{frame}{Pipeline Steps: Details}
+  \begin{enumerate}
+    \item \textbf{Convert JSON to Masks} (\texttt{1\_convert\_json\_to\_masks.py})
+    \begin{itemize}
+      \item Decode base64-encoded PNG bitmaps
+      \item Map class names to integer IDs
+      \item Generate PNG segmentation masks
+    \end{itemize}
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{Organize Dataset} (\texttt{2\_organize\_dataset.py})
+    \begin{itemize}
+      \item Split: 70\% train, 20\% validation, 10\% test
+      \item Copy images and masks to organized structure
+      \item Generate split metadata
+    \end{itemize}
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{Create Configuration} (\texttt{3\_create\_data\_yaml.py})
+    \begin{itemize}
+      \item Generate YOLOv8 config (data.yaml)
+      \item Define paths and class mappings
+      \item Support for binary and multi-class variants
+    \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}[fragile]{Directory Structure}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Input:}
+      \scriptsize
+      \begin{verbatim}
+data/
+├── train/
+│   ├── img/
+│   └── ann/  (JSON)
+├── validation/
+└── test/
+      \end{verbatim}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Output:}
+      \scriptsize
+      \begin{verbatim}
+organized_data/
+├── images/
+│   ├── train/
+│   ├── val/
+│   └── test/
+└── masks/
+    ├── train/
+    ├── val/
+    └── test/
+      \end{verbatim}
+    \end{column}
+  \end{columns}
+  
+  \vspace{0.5cm}
+  
+  \begin{alertblock}{Clean Separation}
+    Images and masks are organized separately for efficient data loading
+  \end{alertblock}
+\end{frame}
+
+%=============================================================================
+\section{Model Architectures}
+%=============================================================================
+
+\begin{frame}{YOLOv8 Segmentation}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      \begin{tikzpicture}[scale=0.65, every node/.style={scale=0.65}]
+        % Backbone
+        \node[draw, fill=blue!30, minimum width=2cm, minimum height=1cm] (backbone) at (0,0) {\textbf{Backbone}};
+        \node[below=0.1cm of backbone, text width=2.2cm, font=\scriptsize] {CSPDarknet53 \\ Feature Extraction};
+        
+        % Neck
+        \node[draw, fill=green!30, minimum width=2cm, minimum height=1cm, right=1.5cm of backbone] (neck) {\textbf{Neck}};
+        \node[below=0.1cm of neck, text width=2.2cm, font=\scriptsize] {PANet \\ Multi-scale Fusion};
+        
+        % Head
+        \node[draw, fill=orange!30, minimum width=2cm, minimum height=1cm, right=1.5cm of neck] (head) {\textbf{Head}};
+        \node[below=0.1cm of head, text width=2.2cm, font=\scriptsize] {Segmentation \\ Pixel-wise};
+        
+        \draw[->, thick] (backbone) -- (neck);
+        \draw[->, thick] (neck) -- (head);
+        
+        % Outputs
+        \node[below=1.8cm of head, text width=2.5cm, font=\scriptsize, align=center] (out) {
+          \textbf{Outputs:} \\
+          • Bounding boxes \\
+          • Class labels \\
+          • Segmentation masks
+        };
+        
+        \draw[->, thick] (head) -- (out);
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \textbf{Key Features:}
+      \begin{itemize}
+        \item Real-time inference
+        \item Instance segmentation
+        \item Pre-trained weights
+        \item Anchor-free design
+      \end{itemize}
+      
+      \vspace{0.5cm}
+      
+      \textbf{Training:}
+      \begin{itemize}
+        \item 100 epochs
+        \item Batch size: 16
+        \item Image size: 640
+        \item Augmentation: ON
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{UNet++ Architecture}
+  \begin{center}
+    \begin{tikzpicture}[scale=0.7, every node/.style={scale=0.7}]
+      % Encoder path
+      \foreach \x/\y/\label in {0/0/X$^{0,0}$, 0/-1.5/X$^{1,0}$, 0/-3/X$^{2,0}$, 0/-4.5/X$^{3,0}$, 0/-6/X$^{4,0}$} {
+        \node[draw, circle, minimum size=0.8cm, fill=blue!30] (enc\x\y) at (\x,\y) {\tiny\label};
+      }
+      
+      % Nested connections (Dense skip connections)
+      \foreach \x/\y/\label in {1.8/0/X$^{0,1}$, 1.8/-1.5/X$^{1,1}$, 1.8/-3/X$^{2,1}$, 1.8/-4.5/X$^{3,1}$} {
+        \node[draw, circle, minimum size=0.8cm, fill=green!30] (mid1\x\y) at (\x,\y) {\tiny\label};
+      }
+      
+      \foreach \x/\y/\label in {3.6/0/X$^{0,2}$, 3.6/-1.5/X$^{1,2}$, 3.6/-3/X$^{2,2}$} {
+        \node[draw, circle, minimum size=0.8cm, fill=green!30] (mid2\x\y) at (\x,\y) {\tiny\label};
+      }
+      
+      \foreach \x/\y/\label in {5.4/0/X$^{0,3}$, 5.4/-1.5/X$^{1,3}$} {
+        \node[draw, circle, minimum size=0.8cm, fill=green!30] (mid3\x\y) at (\x,\y) {\tiny\label};
+      }
+      
+      \node[draw, circle, minimum size=0.8cm, fill=orange!30] (out) at (7.2,0) {\tiny X$^{0,4}$};
+      
+      % Draw connections (simplified)
+      \draw[->] (enc0/0) -- (mid11.8/0);
+      \draw[->] (enc0/-1.5) -- (mid11.8/-1.5);
+      \draw[->] (mid11.8/0) -- (mid23.6/0);
+      \draw[->] (mid23.6/0) -- (mid35.4/0);
+      \draw[->] (mid35.4/0) -- (out);
+      
+      % Downsampling arrows
+      \draw[->, dashed] (enc0/0) -- (enc0/-1.5);
+      \draw[->, dashed] (enc0/-1.5) -- (enc0/-3);
+      \draw[->, dashed] (enc0/-3) -- (enc0/-4.5);
+      \draw[->, dashed] (enc0/-4.5) -- (enc0/-6);
+      
+      % Labels
+      \node[below=0.1cm of enc0/-6, font=\scriptsize] {Encoder};
+      \node[above=0.1cm of out, font=\scriptsize] {Output};
+      
+    \end{tikzpicture}
+  \end{center}
+  
+  \vspace{0.3cm}
+  
+  \begin{block}{Nested U-Net with Dense Skip Connections}
+    Re-designed skip pathways bridge semantic gap between encoder and decoder
+  \end{block}
+\end{frame}
+
+\begin{frame}{UNet++ Details}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Architecture:}
+      \begin{itemize}
+        \item Encoder-Decoder structure
+        \item Dense skip connections
+        \item Deep supervision (optional)
+        \item BatchNorm + ReLU
+      \end{itemize}
+      
+      \vspace{0.5cm}
+      
+      \textbf{Advantages:}
+      \begin{itemize}
+        \item Better gradient flow
+        \item Reduced semantic gap
+        \item Flexible depth
+        \item Medical imaging proven
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Configuration:}
+      \begin{itemize}
+        \item Input: 3 channels (RGB)
+        \item Base filters: 32
+        \item Depth: 5 levels
+        \item Output: 10 classes
+      \end{itemize}
+      
+      \vspace{0.5cm}
+      
+      \textbf{Training:}
+      \begin{itemize}
+        \item Loss: Cross Entropy
+        \item Optimizer: Adam
+        \item Learning rate: 1e-4
+        \item Data augmentation
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%=============================================================================
+\section{Implementation}
+%=============================================================================
+
+\begin{frame}{Training Pipeline}
+  \begin{block}{YOLOv8 Training (\texttt{4\_train\_yolov8.py})}
+    \begin{itemize}
+      \item Uses Ultralytics library
+      \item Pre-trained weights: \texttt{yolov8n-seg.pt}
+      \item Automatic mixed precision (AMP)
+      \item Multi-GPU support
+    \end{itemize}
+  \end{block}
+  
+  \vspace{0.3cm}
+  
+  \begin{block}{UNet++ Training (\texttt{6\_train\_unet.py})}
+    \begin{itemize}
+      \item Custom PyTorch implementation
+      \item Albumentations for augmentation
+      \item Custom dataset loader
+      \item Checkpoint saving
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{Data Loading Strategy}
+  \begin{block}{Custom Dataset Class}
+    Efficient loading with on-the-fly augmentation
+  \end{block}
+  
+  \scriptsize
+  \begin{verbatim}
+class FloodDataset(Dataset):
+    def __init__(self, image_dir, mask_dir, 
+                 transform=None):
+        self.image_paths = sorted(...)
+        self.mask_paths = sorted(...)
+        self.transform = transform
+    
+    def __getitem__(self, idx):
+        image = cv2.imread(
+            self.image_paths[idx])
+        mask = cv2.imread(
+            self.mask_paths[idx], 0)
+        
+        if self.transform:
+            augmented = self.transform(
+                image=image, mask=mask)
+            image = augmented['image']
+            mask = augmented['mask']
+        
+        return image, mask
+  \end{verbatim}
+\end{frame}
+
+\begin{frame}{Data Augmentation}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Geometric:}
+      \begin{itemize}
+        \item Random rotation
+        \item Horizontal flip
+        \item Vertical flip
+        \item Random crop
+        \item Resize
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Color:}
+      \begin{itemize}
+        \item Brightness adjustment
+        \item Contrast adjustment
+        \item Hue/Saturation shift
+        \item Random gamma
+        \item Blur
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  
+  \vspace{0.5cm}
+  
+  \begin{alertblock}{Library}
+    Albumentations library used for efficient, consistent augmentation across image and mask
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}{Inference Pipeline}
+  \begin{block}{\texttt{5\_inference.py}}
+    Unified inference script for both models
+  \end{block}
+  
+  \vspace{0.3cm}
+  
+  \begin{enumerate}
+    \item \textbf{Load Model}
+    \begin{itemize}
+      \item YOLOv8: Load trained weights
+      \item UNet++: Load checkpoint
+    \end{itemize}
+    
+    \vspace{0.2cm}
+    
+    \item \textbf{Process Images}
+    \begin{itemize}
+      \item Batch processing support
+      \item Automatic resizing
+      \item GPU acceleration
+    \end{itemize}
+    
+    \vspace{0.2cm}
+    
+    \item \textbf{Generate Outputs}
+    \begin{itemize}
+      \item Segmentation masks
+      \item Visualization overlays
+      \item Confidence scores
+    \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+%=============================================================================
+\section{Results \& Conclusion}
+%=============================================================================
+
+\begin{frame}{Model Comparison}
+  \begin{table}
+    \centering
+    \begin{tabular}{lcc}
+      \toprule
+      \textbf{Metric} & \textbf{YOLOv8-Seg} & \textbf{UNet++} \\
+      \midrule
+      Speed (fps) & \alert{High ($>$30)} & Medium ($\sim$10) \\
+      Accuracy & Good & \alert{Excellent} \\
+      Memory & \alert{Low} & High \\
+      Instance Seg. & \alert{Yes} & No \\
+      Pre-training & \alert{Available} & Limited \\
+      Deployment & \alert{Easy} & Moderate \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+  
+  \vspace{0.3cm}
+  
+  \begin{block}{Use Case}
+    \textbf{YOLOv8:} Real-time applications, edge deployment \\
+    \textbf{UNet++:} High-accuracy requirements, medical imaging
+  \end{block}
+\end{frame}
+
+\begin{frame}{Project Outcomes}
+  \begin{block}{Deliverables}
+    \begin{itemize}
+      \item Complete end-to-end pipeline
+      \item Two state-of-the-art models
+      \item Automated data processing scripts
+      \item Modular, extensible codebase
+    \end{itemize}
+  \end{block}
+  
+  \vspace{0.5cm}
+  
+  \begin{block}{Key Achievements}
+    \begin{itemize}
+      \item \alert{Multi-class segmentation} with 10 flood-related classes
+      \item \alert{Flexible architecture} supporting multiple model types
+      \item \alert{Reproducible pipeline} with configuration management
+      \item \alert{Efficient data handling} for large datasets
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+\begin{frame}{Future Work}
+  \begin{enumerate}
+    \item \textbf{Model Improvements}
+    \begin{itemize}
+      \item Ensemble methods
+      \item Attention mechanisms
+      \item Transformer-based architectures
+    \end{itemize}
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{Data Enhancements}
+    \begin{itemize}
+      \item Larger dataset collection
+      \item Temporal data integration
+      \item Multi-modal inputs (SAR, LiDAR)
+    \end{itemize}
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{Deployment}
+    \begin{itemize}
+      \item Model optimization (quantization, pruning)
+      \item Web interface
+      \item Real-time monitoring system
+    \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}[standout]
+  Thank You!
+  
+  \vspace{1cm}
+  
+  Questions?
+\end{frame}
+
+\appendix
+
+\begin{frame}{References}
+  \begin{itemize}
+    \item \textbf{YOLOv8:} Ultralytics YOLOv8 Documentation \\
+    \url{https://docs.ultralytics.com/}
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{UNet++:} Zhou et al., "UNet++: A Nested U-Net Architecture for Medical Image Segmentation" \\
+    arXiv:1807.10165 (2018)
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{Supervisely:} Supervisely Annotation Format \\
+    \url{https://docs.supervise.ly/}
+    
+    \vspace{0.3cm}
+    
+    \item \textbf{PyTorch:} Deep Learning Framework \\
+    \url{https://pytorch.org/}
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Code Repository Structure}
+  \scriptsize
+  \begin{verbatim}
+flood_detection/
+├── scripts/                   # Pipeline scripts
+│   ├── 1_convert_json_to_masks.py
+│   ├── 2_organize_dataset.py
+│   ├── 3_create_data_yaml.py
+│   ├── 4_train_yolov8.py
+│   ├── 5_inference.py
+│   └── 6_train_unet.py
+├── models/                    # Model architectures
+│   └── unet_models.py
+├── utils/                     # Utilities
+│   └── dataset.py
+├── data/                      # Raw dataset
+├── requirements.txt           # Dependencies
+└── README.md                  # Documentation
+  \end{verbatim}
+\end{frame}
+
+\end{document}

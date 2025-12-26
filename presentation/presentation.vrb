@@ -1,0 +1,19 @@
+\frametitle{Code Repository Structure}
+\scriptsize
+  \begin{verbatim}
+flood_detection/
+├── scripts/                   # Pipeline scripts
+│   ├── 1_convert_json_to_masks.py
+│   ├── 2_organize_dataset.py
+│   ├── 3_create_data_yaml.py
+│   ├── 4_train_yolov8.py
+│   ├── 5_inference.py
+│   └── 6_train_unet.py
+├── models/                    # Model architectures
+│   └── unet_models.py
+├── utils/                     # Utilities
+│   └── dataset.py
+├── data/                      # Raw dataset
+├── requirements.txt           # Dependencies
+└── README.md                  # Documentation
+  \end{verbatim}
